@@ -108,9 +108,10 @@ Path("structure_001.cif").write_bytes(response.content)
 ```
 
 **Response:** HTTP `200`, `text/plain`, containing mmCIF text. The converter
-uses PDB B-factors as pLDDT, adds sequence and ModelCIF quality information for
-visualization, and omits hydrogen atoms, including D/T isotopes. Use this
-endpoint for predicted structures whose B-factors represent confidence.
+adds sequence information and omits hydrogen atoms, including D/T isotopes.
+When B-factors are complete, finite, within 0–100 and not all zero, it also
+uses them as pLDDT and adds ModelCIF quality information. Otherwise it returns
+a structure for default visualization without fabricated confidence metrics.
 
 ### 3.2 mmCIF to PDB
 
@@ -309,6 +310,8 @@ Include the desired extension in `{name}`. For example:
 ```
 
 - A `.pdb` request can use the matching PDB, gzipped PDB, FCZ or CIF structure.
+  Blank or NUL chain IDs in returned PDB records are filled with `A`; stored
+  files are unchanged. Direct decoded `.fcz` responses receive the same repair.
 - A `.cif` request can use a stored CIF or convert a matching PDB/FCZ structure.
 - A request for an ordinary file can fall back to its `.gz` variant.
 - Direct `.fcz` requests decode FCZ to PDB content. Use a `.pdb` request when
@@ -318,6 +321,14 @@ Include the desired extension in `{name}`. For example:
   additional adaptations; conversion may still occur if no CIF is stored.
 
 Missing files return `404`. For the original stored bytes, use `/repo/` instead.
+
+Structure responses include `X-MineProt-Confidence: true` or `false` (also on
+`HEAD`). Search and alignment viewers enable AFDB styling only when all
+B-factors are present, finite and within 0–100, with at least one nonzero value,
+and the corresponding Elasticsearch document does not have a negative `score`.
+If the metadata lookup fails, the structure remains available with default styling.
+Otherwise they use Mol*'s default styling.
+The PAE viewer always uses AFDB/pLDDT styling, independently of these checks.
 
 ### 5.2 Raw files and directory listings
 

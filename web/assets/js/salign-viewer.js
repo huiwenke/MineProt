@@ -6,7 +6,7 @@
             // Initialize the canvas before loading either structure. Mol* 3.12's
             // render() otherwise starts its customData load without awaiting it.
             await viewer.render(container, {
-                alphafoldView: true,
+                alphafoldView: await MineProtMolstarTheme.hasConfidence(targetUrl),
                 landscape: true,
                 reactive: false,
                 hideControls: false,

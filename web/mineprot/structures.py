@@ -13,6 +13,32 @@ _L_AMINO_ACIDS = frozenset(
     "ALA ARG ASN ASP CYS GLN GLU HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL".split())
 
 
+def pdb_with_chain_ids(data: bytes) -> bytes:
+    """Fill blank/NUL chain columns without rewriting coordinates or source files."""
+    return re.sub(
+        rb"(?m)^((?:ATOM  |HETATM|ANISOU|SIGATM|SIGUIJ|TER   )[^\r\n]{15})[ \x00]",
+        rb"\g<1>A", data,
+    )
+
+
+def has_confidence(data: bytes, *, cif: bool = False) -> bool:
+    """Require complete, finite B-factors in [0, 100]; all-zero is unknown."""
+    try:
+        if cif:
+            block = gemmi.cif.read_string(data.decode("utf-8")).sole_block()
+            if block.find_value("_mineprot_view.confidence") == "no":
+                return False
+            values = block.find_values("_atom_site.B_iso_or_equiv")
+        else:
+            values = [line[60:66] for line in data.splitlines()
+                      if line.startswith((b"ATOM  ", b"HETATM"))]
+        scores = [float(value) for value in values]
+        return bool(scores) and all(math.isfinite(v) and 0 <= v <= 100 for v in scores) and any(
+            v > 0 for v in scores)
+    except (ValueError, RuntimeError):
+        return False
+
+
 def _remove_hydrogens(block):
     """Remove hydrogen coordinates (including isotopes) and related atom rows."""
     sites = block.get_mmcif_category("_atom_site.")
@@ -113,7 +139,8 @@ def _use_viewer_standard_components(block):
 
 
 def pdb_to_alphacif(data: bytes, name: str = "model") -> str:
-    structure = gemmi.read_pdb_string(data.decode("utf-8"))
+    confidence = has_confidence(data)
+    structure = gemmi.read_pdb_string(pdb_with_chain_ids(data).decode("utf-8"))
     if not len(structure) or not any(len(chain) for chain in structure[0]):
         raise ValueError("PDB contains no residues")
     structure.name = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
@@ -161,6 +188,11 @@ def pdb_to_alphacif(data: bytes, name: str = "model") -> str:
         for i in range(len(values)):
             values[i] = mapping.get(values[i], values[i])
 
+    if not confidence:
+        # Gemmi fills missing B-factors with numbers. Retain the original absence
+        # so the viewer does not mistake these defaults for confidence values.
+        block.set_pair("_mineprot_view.confidence", "no")
+        return document.as_string()
     metrics = block.init_loop("_ma_qa_metric.", ["id", "name", "type", "mode"])
     metrics.add_row(["2", "pLDDT", "pLDDT", "local"])
     local = block.init_loop("_ma_qa_metric_local.", [

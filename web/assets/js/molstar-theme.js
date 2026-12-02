@@ -50,7 +50,17 @@
         viewers.forEach(sync => sync());
     });
 
-    window.MineProtMolstarTheme = { backgroundColor, register };
+    async function hasConfidence(url) {
+        try {
+            const response = await fetch(url, { method: 'HEAD' });
+            return response.ok && response.headers.get('X-MineProt-Confidence') === 'true';
+        } catch (error) {
+            console.error('Could not check structure confidence', error);
+            return false;
+        }
+    }
+
+    window.MineProtMolstarTheme = { backgroundColor, register, hasConfidence };
     // Runs after the stylesheet link and before either plugin is instantiated.
     syncStylesheet();
 })();

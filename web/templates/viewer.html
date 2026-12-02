@@ -27,7 +27,7 @@
 
 </div>
 <script>
-(() => {
+(async () => {
     const viewerInstance = new PDBeMolstarPlugin();
     const syncViewerTheme = MineProtMolstarTheme.register(viewerInstance);
     const options = {
@@ -36,7 +36,7 @@
             format: 'cif',
             binary: false
         },
-        alphafoldView: true,
+        alphafoldView: await MineProtMolstarTheme.hasConfidence({{ Search_Result_Path|tojson }}),
         // Keep panels inside the viewer, including the sequence above the canvas.
         landscape: true,
         reactive: false,

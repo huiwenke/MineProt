@@ -114,8 +114,11 @@ def _token_map(block, length, metadata):
     plddts = metadata.get("atom_plddts")
     if ordered_atoms and plddts is not None:
         try:
+            # AF3 JSON confidence and exported CIF B-factors can differ by
+            # 0.1 even for the same prediction. Allow that export precision,
+            # while retaining atom count/order and confidence cross-checks.
             ordered_atoms = (len(plddts) == len(atom_records)
-                             and all(abs(float(score) - float(atom["bfactor"])) <= .011
+                             and all(abs(float(score) - float(atom["bfactor"])) <= .11
                                      for score, atom in zip(plddts, atom_records)))
         except (TypeError, ValueError, OverflowError):
             ordered_atoms = False

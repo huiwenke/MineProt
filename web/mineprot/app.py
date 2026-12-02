@@ -28,7 +28,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from . import imports, import_ui, jobs, pae, search, settings
 from .storage import (atomic_write, b64decode, bounded_gunzip, component, decompress_fcz,
                       inside, protein_names, read_file, repo_file)
-from .structures import cif_to_pdb, pdb_to_alphacif, viewer_cif
+from .structures import cif_to_pdb, has_confidence, pdb_to_alphacif, pdb_with_chain_ids, viewer_cif
 
 logger = logging.getLogger("mineprot")
 
@@ -312,10 +312,28 @@ async def es_api(request: Request, repo: str, action: str, term: str = ""):
 @app.api_route("/api/file/{repo}/{name}", methods=["GET", "HEAD"])
 def file_api(repo: str, name: str, viewer: str = ""):
     data = read_file(repo, name)
+    suffix = name.lower().removesuffix(".gz")
+    headers = {}
+    if suffix.endswith((".pdb", ".fcz")):
+        data = pdb_with_chain_ids(data)
+    if suffix.endswith((".pdb", ".cif", ".fcz")):
+        confidence = has_confidence(data, cif=suffix.endswith(".cif"))
+        if confidence:
+            structure_name = Path(name[:-3] if name.lower().endswith(".gz") else name).stem
+            document_id = base64.b64encode(structure_name.encode()).decode()
+            try:
+                score = search.get_document(repo, document_id).get("score")
+                if score is not None and float(score) < 0:
+                    confidence = False
+            except (httpx.HTTPError, RuntimeError, TypeError, ValueError):
+                # Metadata failure must not prevent downloading a structure.
+                confidence = False
+                logger.warning("Cannot determine indexed confidence for %s/%s", repo, structure_name)
+        headers["X-MineProt-Confidence"] = str(confidence).lower()
     # Search uses current Molstar; keep the legacy adapter for existing clients.
     if name.lower().endswith(".cif") and viewer != "modern":
         data = viewer_cif(data)
-    return Response(data, media_type=mime(name))
+    return Response(data, media_type=mime(name), headers=headers)
 
 
 @app.post("/api/pdb2alphacif/")
