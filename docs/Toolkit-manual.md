@@ -328,8 +328,8 @@ Prepared TSVs may include `Annotation source` for searchable provenance and
 must still match the structure filename exactly.
 
 ```bash
-python toolkit/scripts/batch/import_es.py -i data/repo/hpmol-19512 \
-  --uniprot-tsv data/annotations/hpmol-19512/matched-annotations.tsv.gz --no-score -t 8
+python toolkit/scripts/batch/import_es.py -i /path/to/repo \
+  --uniprot-tsv /path/to/uniprot.tsv --no-score
 ```
 
 ## batch/import_repo.py
