@@ -286,6 +286,8 @@ python toolkit/scripts/batch/import_es.py -i /path/to/models -n demo -t 4
 | `-i PATH` | Required | Scan immediate structure files. |
 | `-n NAME` | Input directory name | Target Elasticsearch index; match the repository name. |
 | `-a` | Off | Attempt UniProt/GO/InterPro annotation using companion A3M identifiers. |
+| `--uniprot-tsv PATH` | Off | Match structure file stems to exact accessions in a local UniProt TSV export, optionally gzip. Mutually exclusive with `-a`. |
+| `--no-score` | Off | Set confidence to unknown (`-1`) when B-factors are not known to represent pLDDT. |
 | `-t N` | `1` | Worker threads. |
 | `--max-msa N` | `10` | Maximum MSA identifiers considered for annotation. |
 | `-f` | Off | **Delete the entire target index before importing.** |
@@ -303,6 +305,22 @@ missing. A repo containing only CIF or FCZ can therefore be indexed without
 JSON or A3M. With `-a`, missing A3M skips annotation and keeps the model name as
 a keyword. Invalid structures or scores fail rather than silently creating
 placeholder documents. FCZ decoding runs locally in a separate process.
+
+For structures named by UniProt accession, download a TSV export with `Entry`
+and `Protein names` columns (API fields `accession,protein_name`). Optional
+`gene_names,id,cc_function,go,keyword` fields add searchable annotations. For
+human proteins use `organism_id:9606`; include both reviewed and unreviewed
+entries. Structures absent from the TSV are reported and skipped; matching
+structures continue importing. If none match, the command succeeds without
+writing or deleting an index, even with `-f`. Existing documents are still skipped.
+Prepared TSVs may include `Annotation source` for searchable provenance and
+`UniProt accession` for the current link target of a merged accession; `Entry`
+must still match the structure filename exactly.
+
+```bash
+python toolkit/scripts/batch/import_es.py -i data/repo/hpmol-19512 \
+  --uniprot-tsv data/annotations/hpmol-19512/matched-annotations.tsv.gz --no-score -t 8
+```
 
 ## batch/import_repo.py
 

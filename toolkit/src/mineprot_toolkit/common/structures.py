@@ -8,6 +8,15 @@ import sys
 from pathlib import Path
 
 
+def normalize_fcz_pdb(data):
+    """Restore blank chain IDs emitted as NUL by some FCZ producers."""
+    lines = data.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.startswith((b"ATOM  ", b"HETATM", b"TER   ")) and line[21:22] == b"\x00":
+            lines[i] = line[:21] + b" " + line[22:]
+    return b"".join(lines)
+
+
 def load_structure(path):
     """Read PDB/CIF (optionally gzip) or decode FCZ in an isolated process."""
     path = Path(path)
@@ -38,6 +47,9 @@ def load_structure(path):
                 f"Cannot decode {path.name}: FCZ decoder exited with {result.returncode}"
             )
         data, suffix = result.stdout, ".pdb"
+        # Some FCZ producers encode a blank chain ID as NUL. Gemmi treats NUL
+        # as end-of-line; restore the fixed-width PDB blank without changing IDs.
+        data = normalize_fcz_pdb(data)
     if suffix not in (".pdb", ".cif", ".mmcif"):
         raise ValueError(f"Unsupported structure format: {path.name}")
     return parse_structure(data, suffix)

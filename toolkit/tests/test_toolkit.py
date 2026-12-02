@@ -259,6 +259,83 @@ class DataWorkflowTests(unittest.TestCase):
             ):
                 self.assertEqual(main(["-i", directory]), 1)
 
+    def test_local_uniprot_requires_exact_accessions_before_index_writes(self):
+        from mineprot_toolkit.batch.import_es import load_uniprot_annotations, main
+
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "human.tsv.gz"
+            with gzip.open(table, "wt") as stream:
+                stream.write("Entry\tProtein names\tGene Names\tEntry Name\n"
+                             "P12345\tExample protein\tGENE1\tEXAMPLE_HUMAN\n")
+            annotation = load_uniprot_annotations(table, {"P12345"})["P12345"]
+            self.assertEqual(annotation["homolog"], "P12345")
+            self.assertEqual(annotation["database"], "uniprotkb")
+            self.assertEqual(annotation["description"],
+                             ["Example protein", "GENE1", "EXAMPLE_HUMAN", "P12345"])
+            # Isoforms must never silently inherit a canonical accession's annotation.
+            (Path(directory) / "P12345-2.fcz").touch()
+            with (patch("mineprot_toolkit.batch.import_es.api.es_delete") as delete,
+                  patch("mineprot_toolkit.batch.import_es.api.es_add") as add,
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                self.assertEqual(main(["-i", directory, "--uniprot-tsv", str(table), "-f"]), 0)
+            self.assertIn("Skipping P12345-2: absent from UniProt TSV", output.getvalue())
+            delete.assert_not_called()
+            add.assert_not_called()
+
+            # An unmatched isoform must not prevent matching entries from importing.
+            (Path(directory) / "P12345.fcz").touch()
+            with (patch("mineprot_toolkit.batch.import_es.import_structure") as worker,
+                  contextlib.redirect_stdout(io.StringIO())):
+                self.assertEqual(main(["-i", directory, "--uniprot-tsv", str(table)]), 0)
+            worker.assert_called_once()
+            self.assertEqual(worker.call_args.args[0].name, "P12345.fcz")
+
+    def test_local_uniprot_preserves_mapping_and_provenance(self):
+        from mineprot_toolkit.batch.import_es import load_uniprot_annotations
+
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "mapped.tsv"
+            table.write_text(
+                "Entry\tProtein names\tUniProt accession\tAnnotation source\n"
+                "OLD123\tExample\tP12345\tMapped from OLD123\n"
+            )
+            annotation = load_uniprot_annotations(table, {"OLD123"})["OLD123"]
+            self.assertEqual(annotation["homolog"], "P12345")
+            self.assertEqual(annotation["description"], ["Example", "Mapped from OLD123", "OLD123"])
+
+    def test_fcz_blank_chain_id_can_be_parsed_and_scored(self):
+        from mineprot_toolkit.common.sequences import structure_sequence
+        from mineprot_toolkit.common.structures import calculate_score, load_structure
+
+        pdb = (b"ATOM      1  CA  MET \x00   1      52.657  62.524  46.193  1.00 88.64           C  \n"
+               b"ATOM      2  CA  SER \x00   2      53.528  62.493  49.942  1.00 77.23           C  \nEND\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.fcz"
+            path.write_bytes(b"FCMPfixture")
+            with patch("mineprot_toolkit.common.structures.subprocess.run",
+                       return_value=SimpleNamespace(returncode=0, stdout=pdb)):
+                structure, block = load_structure(path)
+            self.assertEqual(structure_sequence(structure), "MS")
+            self.assertAlmostEqual(calculate_score(structure, block)[0], 82.935, places=4)
+
+    def test_metadata_without_confidence_keeps_actual_sequence_and_unknown_score(self):
+        from mineprot_toolkit.batch import import_es
+
+        args = import_es.build_parser().parse_args(["-i", ".", "-n", "demo", "--no-score"])
+        with (
+            patch.object(import_es.api, "es_get") as get,
+            patch.object(import_es.api, "es_add") as add,
+            patch.object(import_es, "load_structure", return_value=(object(), None)),
+            patch.object(import_es, "structure_sequence", return_value="MAVK"),
+            patch.object(import_es, "calculate_score", side_effect=AssertionError("not pLDDT")),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            get.return_value.json.return_value = {"found": False}
+            import_es.import_structure(Path("P12345.fcz"), args)
+        document = json.loads(add.call_args.args[3])
+        self.assertEqual(document["score"], -1.0)
+        self.assertEqual(document["seq"], "MAVK")
+
     def test_pdb_conversion_reads_the_requested_input_and_output(self):
         from mineprot_toolkit.misc.convert_pdb import main
 
