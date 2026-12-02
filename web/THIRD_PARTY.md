@@ -32,8 +32,12 @@ Retained components have separate terms:
 - PDBe Mol*: https://github.com/molstar/pdbe-molstar. Search, PAE and Salign use version 3.12.0
   (Apache-2.0), vendored in `assets/vendor/pdbe-molstar-3.12.0/` with its LICENSE
   and bundled dependency notices. The original 1.2.1 assets remain for legacy compatibility.
-  Both versions include their matching, unmodified light stylesheet. The 1.2.1
-  light stylesheet comes from
+  Both versions include their matching, unmodified light stylesheet.
+  The 3.12.0 JavaScript bundle has a local quality-tooltip correction: missing
+  residue-level pLDDT falls back to valid atomic B-factors (averaged over the
+  selected atoms), and metrics without scores are omitted instead of showing NaN.
+  The source of this change is documented in the vendored README.
+  The 1.2.1 light stylesheet comes from
   https://www.ebi.ac.uk/pdbe/pdb-component-library/css/pdbe-molstar-light-1.2.1.css.
 - Highcharts 10.3.1: https://www.highcharts.com/license. It is not MIT. Review the
   license applicable to that version and the deployment's existing authorization,

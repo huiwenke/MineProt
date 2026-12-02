@@ -17,6 +17,8 @@
     const colors = { x: '#26a6cf', y: '#f6c344', both: '#bd83e5' };
     const svgNS = 'http://www.w3.org/2000/svg';
     const buttons = [];
+    const ligandGroups = [];
+    const ligandGroupByToken = new Map();
     const chainBoundaries = mapped ? residues.flatMap((r, i) =>
         i > 0 && r.chain !== residues[i - 1].chain ? [i] : []) : [];
     const indexBySelection = new Map();
@@ -134,6 +136,10 @@
             button.classList.toggle('is-x', !!active && inRange(i, active.x));
             button.classList.toggle('is-y', !!active && inRange(i, active.y));
         });
+        ligandGroups.forEach(group => {
+            group.button.classList.toggle('is-x', !!active && group.indices.some(i => inRange(i, active.x)));
+            group.button.classList.toggle('is-y', !!active && group.indices.some(i => inRange(i, active.y)));
+        });
     }
     function paintHover() {
         highlightedButtons.forEach(button => button.classList.remove('is-hover'));
@@ -178,14 +184,14 @@
             if (!r.observed || !r.query || (!x && !y)) { last = null; return; }
             const color = x && y ? colors.both : x ? colors.x : colors.y;
             if (r.atom || r.seq === null) {
-                queries.push({ ...r.query, color, opacity: 1 });
+                queries.push({ ...r.query, color });
                 last = null;
                 return;
             }
             if (last && last.label_asym_id === r.chain && last.color === color && last.end_label_seq_id + 1 === r.seq) {
                 last.end_label_seq_id = r.seq;
             } else {
-                last = { label_asym_id: r.chain, beg_label_seq_id: r.seq, end_label_seq_id: r.seq, color, opacity: 1 };
+                last = { label_asym_id: r.chain, beg_label_seq_id: r.seq, end_label_seq_id: r.seq, color };
                 queries.push(last);
             }
         });
@@ -199,16 +205,37 @@
             if (!ready || !mapped || version !== updateVersion) return;
             await viewer.visual.clearHighlight();
             if (!active) {
+                viewer.plugin.managers.structure.focus.clear();
                 await viewer.visual.clearSelection();
                 return;
             }
             const queries = selectionQueries(active);
             if (!queries.length) {
+                viewer.plugin.managers.structure.focus.clear();
                 await viewer.visual.clearSelection();
                 return;
             }
-            await viewer.visual.select({ data: queries, nonSelectedOpacity: .28 });
-            if (focus && version === updateVersion) await viewer.visual.focus(queries);
+            // Keep the rest of the model opaque and pickable, as on Search.
+            // Mol*'s default picking alpha threshold is 0.5.
+            await viewer.visual.select({ data: queries });
+            // Focus whole residues/ligands for the contact shell, while keeping
+            // the PAE selection itself at its original residue/atom resolution.
+            const contacts = new Map();
+            residues.forEach((r, i) => {
+                if (!r.observed || !r.query || (!inRange(i, active.x) && !inRange(i, active.y))) return;
+                const query = { ...r.query };
+                delete query.label_atom_id;
+                contacts.set(JSON.stringify(query), query);
+            });
+            const contactQueries = [...contacts.values()];
+            if (version !== updateVersion) return;
+            // Large plot ranges should not turn the whole model into a contact shell.
+            if (contactQueries.length <= 8) {
+                await viewer.visual.interactivityFocus({ data: contactQueries });
+            } else {
+                viewer.plugin.managers.structure.focus.clear();
+            }
+            if (focus && version === updateVersion) await viewer.visual.focus(contactQueries);
         }).catch(error => {
             console.error('PAE selection failed', error);
             warning('A structure selection could not be applied. Try clearing the selection.');
@@ -292,7 +319,7 @@
     });
 
     if (mapped) {
-        let chain, container;
+        let chain, container, ligandGroup;
         const fragment = document.createDocumentFragment();
         residues.forEach((r, i) => {
             if (chain !== r.chain) {
@@ -307,6 +334,41 @@
                 container.className = 'pae-chain-residues';
                 row.append(label, container);
                 fragment.append(row);
+                ligandGroup = null;
+            }
+            let atomContainer = container;
+            if (r.kind === 'ligand' && r.atom) {
+                const key = JSON.stringify([r.chain, r.seq, r.auth_seq, r.ins, r.comp]);
+                if (!ligandGroup || ligandGroup.key !== key) {
+                    const element = document.createElement('div');
+                    element.className = 'pae-ligand';
+                    const whole = document.createElement('button');
+                    whole.type = 'button';
+                    whole.className = 'pae-ligand-button';
+                    whole.textContent = `${r.comp} · ${r.auth_chain || r.chain}:${r.auth_seq}${r.ins}`;
+                    const details = document.createElement('details');
+                    details.className = 'pae-ligand-atoms';
+                    const summary = document.createElement('summary');
+                    const atoms = document.createElement('div');
+                    atoms.className = 'pae-chain-residues';
+                    details.append(summary, atoms);
+                    element.append(whole, details);
+                    container.append(element);
+                    ligandGroup = { key, element, button: whole, details, summary, atoms, indices: [] };
+                    const group = ligandGroup;
+                    whole.addEventListener('click', () => {
+                        const range = [group.indices[0], group.indices[group.indices.length - 1]];
+                        commit({ x: range, y: range });
+                    });
+                    ligandGroups.push(group);
+                }
+                ligandGroup.indices.push(i);
+                ligandGroup.summary.textContent = `${ligandGroup.indices.length} atoms`;
+                ligandGroup.button.title = `Select complete ${r.comp} ligand and show nearby interactions`;
+                ligandGroupByToken.set(i, ligandGroup);
+                atomContainer = ligandGroup.atoms;
+            } else {
+                ligandGroup = null;
             }
             const button = document.createElement('button');
             button.type = 'button';
@@ -318,7 +380,7 @@
             button.tabIndex = i === 0 ? 0 : -1;
             if (i === 0 || residues[i - 1].chain !== chain || (i + 1) % 10 === 0) button.dataset.tick = i + 1;
             buttons.push(button);
-            container.append(button);
+            atomContainer.append(button);
             if (r.observed && r.query) {
                 if (r.seq !== null) registerIndex(selectionKey(r.chain, 'label', r.seq, '', r.atom), i);
                 if (r.auth_seq !== '') registerIndex(selectionKey(r.chain, 'auth', r.auth_seq, r.ins, r.atom), i);
@@ -371,6 +433,7 @@
             const next = Math.max(0, Math.min(n - 1, i + (event.key === 'ArrowRight' ? 1 : -1)));
             buttons[i].tabIndex = -1;
             buttons[next].tabIndex = 0;
+            if (ligandGroupByToken.has(next)) ligandGroupByToken.get(next).details.open = true;
             buttons[next].focus();
             inspect({ x: next, y: next });
         }
@@ -446,7 +509,7 @@
         });
     });
 
-    function structureIndex(event) {
+    function structureRange(event) {
         const r = event.eventData;
         if (!mapped || !r) return null;
         const atomNames = Array.isArray(r.atom_id) ? r.atom_id : r.atom_id ? [r.atom_id] : [];
@@ -461,20 +524,28 @@
         }
         // Atom-specific mappings take priority over whole-residue mappings.
         const atomic = candidates(atomNames);
-        if (atomic.size) return atomic.size === 1 ? [...atomic][0] : null;
+        if (atomic.size) {
+            const indices = [...atomic];
+            const group = ligandGroupByToken.get(indices[0]);
+            if (group && indices.every(i => ligandGroupByToken.get(i) === group)) {
+                return [group.indices[0], group.indices[group.indices.length - 1]];
+            }
+            return atomic.size === 1 ? [indices[0], indices[0]] : null;
+        }
         const polymer = candidates(['']);
-        return polymer.size === 1 ? [...polymer][0] : null;
+        return polymer.size === 1 ? [[...polymer][0], [...polymer][0]] : null;
     }
     host.addEventListener('PDB.molstar.mouseover', event => {
-        const i = structureIndex(event);
-        if (i !== null && !drag) inspect({ x: i, y: i }, false);
+        const range = structureRange(event);
+        if (range !== null && !drag) inspect({ x: range[0], y: range[1] }, false);
     });
     host.addEventListener('PDB.molstar.mouseout', () => { if (!drag) inspect(null, false); });
     host.addEventListener('PDB.molstar.click', event => {
-        const i = structureIndex(event);
-        if (i === null) return;
-        commit({ x: [i, i], y: [i, i] }, false);
-        buttons[i].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const range = structureRange(event);
+        if (range === null) return;
+        const i = range[0];
+        commit({ x: range, y: range }, false);
+        (ligandGroupByToken.get(i)?.element || buttons[i]).scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
     paintOverlay();
     function structureError(error) {
@@ -488,19 +559,22 @@
     try {
         viewer = new PDBeMolstarPlugin();
         const syncTheme = MineProtMolstarTheme.register(viewer);
+        viewer.events.loadComplete.subscribe(() => {
+            ready = true;
+            syncTheme();
+            $('pae-structure-status').textContent = mapped ? 'pLDDT coloring · click for interactions' : 'pLDDT coloring · linking unavailable';
+            $('pae-reset').disabled = false;
+            if (selection) updateViewer(false);
+        });
         viewer.render(host, {
             customData: { url: data.structure_url, format: 'cif', binary: false },
             alphafoldView: true, landscape: true, reactive: false,
             hideControls: true, sequencePanel: false, pdbeLink: false,
             hideCanvasControls: [], bgColor: MineProtMolstarTheme.backgroundColor(),
-            granularity: 'element', selectInteraction: false,
+            granularity: 'residue', selectInteraction: true,
         }).then(async () => {
             await viewer.visual.visibility({ polymer: true, het: true, carbs: true, nonStandard: true });
-            ready = true;
             syncTheme();
-            $('pae-structure-status').textContent = mapped ? 'pLDDT coloring · hover or click a residue / atom' : 'pLDDT coloring · linking unavailable';
-            $('pae-reset').disabled = false;
-            if (selection) updateViewer(false);
         }).catch(structureError);
     } catch (error) { structureError(error); }
 })();
