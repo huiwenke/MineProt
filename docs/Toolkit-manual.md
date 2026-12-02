@@ -62,6 +62,16 @@ and stores the matching A3M; otherwise A3M is skipped. Archive imports calculate
 sequence and pLDDT automatically. ZIPs containing other ZIPs should be unpacked
 and repacked with the result files before upload.
 
+Automatic annotation uses `https://rest.uniprot.org`. UniProtKB accessions query
+`/uniprotkb/{accession}.json` for protein names, GO and InterPro references;
+`UPI...` identifiers query `/uniparc/{upi}.json` for source-record names and
+InterPro sequence features. UniParc results retain their UPI and `uniparc`
+database label. They are not treated as UniProtKB entries. UniRef100/90/50,
+`sp|`/`tr|` and AFDB headers are recognized; unrelated environmental identifiers
+are skipped. A missing entry (`404`) tries the next MSA candidate. Transient
+service errors are retried and reported if they persist, rather than silently
+appearing as an empty annotation. 3D-Beacons mappings use UniProtKB entries only.
+
 Choose the repository and storage compression before importing. Use plain or
 gzip for complexes; FCZ requires a single protein chain without ligands or
 water. Archives are limited to 80 models and the configured request size limit
